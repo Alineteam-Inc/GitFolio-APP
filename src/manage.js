@@ -418,7 +418,7 @@ async function overview(main) {
   // or ignored so that it is no longer offered. Nothing is added by itself.
   const newMsg = el("p", "");
   const found = (s.newRepositories ?? []).map((r) => el("div", "item",
-    el("div", "grow", el("strong", "", r.name), " ",
+    el("div", "grow", el("strong", "new", r.name), " ",
       el("span", "dim", [t("{n} commits", { n: r.ownCommits }), r.lastCommit && t("last {date}", { date: r.lastCommit }), home(r.path)].filter(Boolean).join(" · "))),
     el("div", "item-actions",
       button(t("Ignore"), () => act(newMsg, () => gitfolio("ignore", r.path), () => go("overview"))),
