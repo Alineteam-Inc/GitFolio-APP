@@ -106,6 +106,7 @@ fn offer_update(app: &AppHandle) {
     let Some(update) = tauri::async_runtime::block_on(async { app.updater().ok()?.check().await.ok()? }) else {
         return;
     };
+    attend(app, "about", true); // until it is updated, if not now
     let (text, yes, no) = update_words(&lang(), &update.version, &update.current_version);
     let asked = app.dialog().message(text).title("GitFolio").buttons(MessageDialogButtons::OkCancelCustom(yes.into(), no.into()));
     if asked.blocking_show() && tauri::async_runtime::block_on(update.download_and_install(|_, _| {}, || {})).is_ok() {
@@ -117,6 +118,7 @@ fn offer_update(app: &AppHandle) {
 #[tauri::command]
 async fn app_update(app: AppHandle) -> Result<serde_json::Value, String> {
     let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    attend(&app, "about", update.is_some());
     Ok(serde_json::json!({"version": app.package_info().version.to_string(), "latest": update.map(|u| u.version)}))
 }
 
@@ -350,8 +352,16 @@ async fn gitfolio(webview: Webview, args: Vec<String>) -> Result<String, String>
         Err(_) if args[0] == "init" && args.iter().any(|a| a == "--policy") => bundled()?,
         found => found?.0,
     };
-    let progress = Some((webview.app_handle().clone(), webview.label().to_string()));
-    run_cli(&cli, &args.iter().map(String::as_str).collect::<Vec<_>>(), progress)
+    let app = webview.app_handle().clone();
+    let progress = Some((app.clone(), webview.label().to_string()));
+    let out = run_cli(&cli, &args.iter().map(String::as_str).collect::<Vec<_>>(), progress)?;
+    // What there is to look at, as the windows read it (see ATTENTION).
+    match args[0].as_str() {
+        "status" if args.len() == 1 => attend(&app, "overview", status_needs_look(&out)),
+        "stats" => note_type(&app, &out, webview.label() == "manage"),
+        _ => {}
+    }
+    Ok(out)
 }
 
 /// Whether the bundled gitfolio may be linked: by a release, or by a development build started with a
@@ -493,10 +503,102 @@ async fn uninstall(purge: bool) -> Result<String, String> {
 /// folder for the next start: width and height (u32, little-endian), then the RGBA pixels.
 const TRAY_ICON: &str = "tray-icon.rgba";
 
-fn show_tray_icon(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> tauri::Result<()> {
-    match app.tray_by_id("tray") {
-        Some(tray) => tray.set_icon(Some(tauri::image::Image::new(rgba, width, height))),
-        None => Ok(()),
+/// The tray icon's picture without the dot: the developer type's, or none yet (the app's icon).
+static TRAY_PICTURE: Mutex<Option<(Vec<u8>, u32, u32)>> = Mutex::new(None);
+
+/// What there is to look at, by where: "overview" (repositories found, the last sync failed, or commits waiting on
+/// something the user can do; note_status), "about" (a newer GitFolio) and "type" (the developer type changed since
+/// it was shown; note_type). Any of them puts a red dot on the tray icon; the windows mark where (`attention` event).
+static ATTENTION: Mutex<std::collections::BTreeSet<&'static str>> = Mutex::new(std::collections::BTreeSet::new());
+
+/// The tray icon: its picture, with the dot when there is something to look at.
+fn show_tray_icon(app: &AppHandle) -> tauri::Result<()> {
+    let Some(tray) = app.tray_by_id("tray") else {
+        return Ok(());
+    };
+    let picture = TRAY_PICTURE.lock().unwrap().clone();
+    let Some((mut rgba, width, height)) = picture.or_else(|| app.default_window_icon().map(|i| (i.rgba().to_vec(), i.width(), i.height()))) else {
+        return Ok(());
+    };
+    if !ATTENTION.lock().unwrap().is_empty() {
+        dot(&mut rgba, width, height);
+    }
+    tray.set_icon(Some(tauri::image::Image::new_owned(rgba, width, height)))
+}
+
+/// A red dot in the top right corner of an RGBA picture, a third of it across, as an app's badge is.
+fn dot(rgba: &mut [u8], width: u32, height: u32) {
+    let r = width.min(height) as f32 / 6.0;
+    let (cx, cy) = (width as f32 - r, r);
+    for y in 0..height {
+        for x in 0..width {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            if dx * dx + dy * dy <= r * r {
+                let i = ((y * width + x) * 4) as usize;
+                rgba[i..i + 4].copy_from_slice(&[0xff, 0x3b, 0x30, 0xff]); // macOS's system red
+            }
+        }
+    }
+}
+
+/// Something to look at for `reason` (see ATTENTION), or no longer: the tray icon and the windows told when it changes.
+fn attend(app: &AppHandle, reason: &'static str, on: bool) {
+    let changed = {
+        let mut now = ATTENTION.lock().unwrap();
+        if on { now.insert(reason) } else { now.remove(reason) }
+    };
+    if changed {
+        let _ = show_tray_icon(app);
+        let _ = app.emit("attention", attention());
+    }
+}
+
+/// Where there is something to look at now (see ATTENTION), for a window opened meanwhile.
+#[tauri::command]
+fn attention() -> Vec<&'static str> {
+    ATTENTION.lock().unwrap().iter().copied().collect()
+}
+
+/// Whether gitfolio's status (status --json, of all) has something for Overview: repositories found and not
+/// collected, the last sync's failure, or commits waiting on an email the user can do something about (not "none":
+/// aline.team takes nothing by it, so there is nothing to do).
+fn status_needs_look(status: &str) -> bool {
+    let Ok(s) = serde_json::from_str::<serde_json::Value>(status) else {
+        return false;
+    };
+    s["newRepositories"].as_array().is_some_and(|a| !a.is_empty())
+        || s["lastSyncError"].as_str().is_some_and(|e| !e.is_empty())
+        || s["waiting"].as_array().is_some_and(|w| w.iter().any(|w| w["verifyBy"] != "none"))
+}
+
+/// The developer type last shown to the user, kept in the app's config folder; LAST_TYPE is the one gitfolio stats
+/// said last.
+const SEEN_TYPE: &str = "seen-type";
+static LAST_TYPE: Mutex<Option<String>> = Mutex::new(None);
+
+/// gitfolio stats said the developer type: new to the user when it is not the one last shown. The GitFolio window
+/// shows it as it asks (Profile); the tray window may ask hidden (once a day), so its type is seen once it was open
+/// (seen_type). The first one ever is not new.
+fn note_type(app: &AppHandle, stats: &str, shown: bool) {
+    let now = serde_json::from_str::<serde_json::Value>(stats).ok().and_then(|s| s["type"]["devTypeTitle"].as_str().map(String::from));
+    let (Some(now), Ok(dir)) = (now, app.path().app_config_dir()) else {
+        return;
+    };
+    *LAST_TYPE.lock().unwrap() = Some(now.clone());
+    match fs::read_to_string(dir.join(SEEN_TYPE)) {
+        Ok(seen) if seen != now && !shown => attend(app, "type", true),
+        Ok(seen) if seen == now => attend(app, "type", false),
+        _ => seen_type(app),
+    }
+}
+
+/// The developer type gitfolio said last is the one shown to the user.
+fn seen_type(app: &AppHandle) {
+    let (Some(now), Ok(dir)) = (LAST_TYPE.lock().unwrap().clone(), app.path().app_config_dir()) else {
+        return;
+    };
+    if fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join(SEEN_TYPE), now)).is_ok() {
+        attend(app, "type", false);
     }
 }
 
@@ -509,7 +611,8 @@ fn set_tray_icon(app: AppHandle, rgba: Vec<u8>, width: u32, height: u32) -> Resu
     let file = app.path().app_config_dir().map_err(|e| e.to_string())?.join(TRAY_ICON);
     let kept = [&width.to_le_bytes()[..], &height.to_le_bytes(), &rgba].concat();
     fs::create_dir_all(file.parent().unwrap_or(&file)).and_then(|_| fs::write(&file, kept)).map_err(|e| e.to_string())?;
-    show_tray_icon(&app, &rgba, width, height).map_err(|e| e.to_string())
+    *TRAY_PICTURE.lock().unwrap() = Some((rgba, width, height));
+    show_tray_icon(&app).map_err(|e| e.to_string())
 }
 
 /// The app's language as set in General ("" follows the device).
@@ -660,7 +763,9 @@ pub fn run() {
             // gitfolio first.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                if let Some(section) = startup_section(cli().and_then(|(cli, _)| run_cli(&cli, &["status"], None))) {
+                let status = cli().and_then(|(cli, _)| run_cli(&cli, &["status"], None));
+                attend(&handle, "overview", status.as_deref().is_ok_and(status_needs_look));
+                if let Some(section) = startup_section(status) {
                     let _ = open_manage(&handle, section);
                 }
             });
@@ -697,22 +802,28 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // The developer type's picture kept from before, rather than the app's icon, until the window draws it anew.
+            // The developer type's picture kept from before, rather than the app's icon, until the window draws it anew;
+            // with the dot if the status read meanwhile has something to look at.
             if let Ok(kept) = fs::read(app.path().app_config_dir()?.join(TRAY_ICON)) {
                 if kept.len() > 8 {
                     let size = |at: usize| u32::from_le_bytes(kept[at..at + 4].try_into().unwrap());
                     let (width, height) = (size(0), size(4));
                     if kept.len() == 8 + (width * height * 4) as usize {
-                        show_tray_icon(app.handle(), &kept[8..], width, height)?;
+                        *TRAY_PICTURE.lock().unwrap() = Some((kept[8..].to_vec(), width, height));
                     }
                 }
             }
+            show_tray_icon(app.handle())?;
             Ok(())
         })
         .on_window_event(|window, event| match event {
             // Like a menu bar menu: clicking elsewhere closes the tray window.
             WindowEvent::Focused(false) if window.label() == "main" => {
                 let _ = window.hide();
+                // The developer type it showed was seen (note_type).
+                if ATTENTION.lock().unwrap().contains("type") {
+                    seen_type(window.app_handle());
+                }
             }
             // Closing the GitFolio window hides it, as the tray and gitfolio go on (Quit, in the tray, ends the
             // app): opened again, it is there at once. Out of the Dock again meanwhile, a menu bar app.
@@ -724,7 +835,7 @@ pub fn run() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![gitfolio, cli_status, install_cli, update_cli, app_update, update_app, open_url, pick_folder, export, save_portfolio, cancel_github, open, language, set_language, autostart, set_autostart, set_tray_icon, uninstall, quit])
+        .invoke_handler(tauri::generate_handler![gitfolio, cli_status, install_cli, update_cli, app_update, update_app, open_url, pick_folder, export, save_portfolio, cancel_github, open, language, set_language, autostart, set_autostart, set_tray_icon, attention, uninstall, quit])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -747,6 +858,22 @@ mod tests {
     fn versions() {
         assert!(["1.0.0", "1.0.1-dev", "1.2.0", "2.0.0", "dev"].iter().all(|v| new_enough(v)));
         assert!(!["0.10.0", "0.9.1", "0.8.1", "0.0.1"].iter().any(|v| new_enough(v)));
+    }
+
+    #[test]
+    fn dots_what_there_is_to_look_at() {
+        let w = 44;
+        let mut rgba = vec![0u8; w * w * 4];
+        dot(&mut rgba, w as u32, w as u32);
+        let px = |x: usize, y: usize| rgba[(y * w + x) * 4..][..4].to_vec();
+        assert_eq!(px(w - 6, 6), [0xff, 0x3b, 0x30, 0xff]); // top right
+        assert!([px(w / 2, w / 2), px(0, 0), px(w - 1, w - 1), px(0, w - 1)].iter().all(|p| p == &[0, 0, 0, 0])); // the picture
+
+        assert!(status_needs_look(r#"{"newRepositories":[{"path":"/c/x"}],"waiting":[],"lastSyncError":""}"#));
+        assert!(status_needs_look(r#"{"newRepositories":[],"lastSyncError":"aline.team is out of reach"}"#));
+        assert!(status_needs_look(r#"{"waiting":[{"email":"me@acme.io","verifyBy":"code"}]}"#));
+        assert!(!status_needs_look(r#"{"newRepositories":[],"lastSyncError":"","waiting":[{"verifyBy":"none"}]}"#));
+        assert!(!status_needs_look(r#"{"setUp":false}"#) && !status_needs_look("not json"));
     }
 
     // The setup opens by itself only for one not set up: never again for a user set up long ago whose status fails,

@@ -69,6 +69,11 @@ const readied = ready().then(async () => {
     }
   });
   icon("settings", t("Settings"), () => goTo("overview"));
+  // A red dot on the gear when the GitFolio window has something to look at; by the developer type when it changed.
+  attention((a) => {
+    $("settings").classList.toggle("dot", a.includes("overview") || a.includes("about"));
+    $("stats").classList.toggle("changed", a.includes("type"));
+  });
   icon("quit", t("Quit"), () => call("quit"));
 });
 window.__TAURI__.event.listen("language", () => location.reload()); // set in General

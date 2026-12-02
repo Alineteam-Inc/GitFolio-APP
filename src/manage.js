@@ -1010,7 +1010,7 @@ function go(name) {
   current = name;
   const draw = SECTIONS[name] ?? setup;
   document.body.classList.toggle("setup", draw === setup); // the setup alone, as an installer, no menu
-  for (const b of $("nav").querySelectorAll("button")) b.className = b.dataset.section === name ? "on" : "";
+  for (const b of $("nav").querySelectorAll("button")) b.classList.toggle("on", b.dataset.section === name);
   const at = ++opened, open = () => at === opened;
   const main = { open, replaceChildren: (...kids) => { if (open()) $("main").replaceChildren(...kids); } };
   main.replaceChildren(el("p", "dim", "…"));
@@ -1023,9 +1023,22 @@ function drawNav() {
     b.dataset.section = name;
     return b;
   }));
+  markNav();
+}
+
+// A red dot by each section with something to look at (lib.rs attention), as on the tray icon; a changed developer
+// type by Profile, which shows it.
+let looks = [];
+function markNav() {
+  for (const b of $("nav").querySelectorAll("button")) {
+    const on = looks.includes(b.dataset.section) || (b.dataset.section === "profile" && looks.includes("type"));
+    b.classList.toggle("dot", on);
+    b.title = on ? t("Something to look at here") : "";
+  }
 }
 ready().then(() => {
   drawNav();
+  attention((a) => ((looks = a), markNav()));
   window.__TAURI__.event.listen("section", ({ payload }) => go(payload)); // from the tray (lib.rs)
   // The language set in General: the words again, where the user is.
   window.__TAURI__.event.listen("language", () => ready().then(() => (drawNav(), go(current))));

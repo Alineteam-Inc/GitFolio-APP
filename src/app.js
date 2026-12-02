@@ -91,6 +91,12 @@ function iconButton(icon, words, f, kind = "") {
 // A path with the user's home folder as ~: /Users/me/code/app → ~/code/app (Windows' C:\Users\me\… too).
 const home = (p) => p.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, "~");
 
+// Where there is something to look at (lib.rs ATTENTION: "overview", "about", "type"), drawn now and as it changes.
+function attention(draw) {
+  call("attention").then(draw, () => {});
+  window.__TAURI__.event.listen("attention", ({ payload }) => draw(payload));
+}
+
 // Runs a command of lib.rs; its error is thrown as {code, message}: gitfolio's own ({"error": ...}), or
 // "failed" with the text of one that could not run, or of the app.
 async function call(cmd, args) {
