@@ -632,7 +632,7 @@ async function policy(main) {
 // The developer type from aline.team, with an account; the tech stack, worked out on this computer, always.
 async function profile(main) {
   const account = (await gitfolio("status")).account;
-  const stats = el("section", ""), stack = el("section", ""), ai = el("section", ""), portfolio = el("section", "");
+  const stats = el("section", ""), stack = el("section", ""), ai = el("section", "");
   const load = (refresh) => Promise.all([ // all at once: the type asks aline.team, the rest is worked out here
     account ? fill(stats, async () => drawStats(await gitfolio("stats", ...(refresh ? ["--refresh"] : []))))
       : stats.replaceChildren(el("p", "", ...drawError({ code: "loginFirst" }))),
@@ -641,11 +641,70 @@ async function profile(main) {
       return [drawTimeline(u), ...drawStack(u)];
     }),
     fill(ai, async () => drawAIWork(await gitfolio("work"))),
-    fill(portfolio, async () => portfolioParts()),
   ]);
   main.replaceChildren(el("header", "", el("h2", "", t("Developer type, from aline.team")), iconButton(ICONS.refresh, t("Refresh"), () => load(true))),
-    stats, el("h2", "", t("Tech stack")), el("p", "dim", t("From the repositories on this computer.")), stack, ai, portfolio);
+    stats, el("h2", "", t("Tech stack")), el("p", "dim", t("From the repositories on this computer.")), stack, ai);
   await load(false);
+}
+
+// Portfolio: the portfolio itself, looked at or saved (portfolioParts), then what it shows (config portfolio --json),
+// kept on this computer. Each choice is saved as it is made and the page drawn again from gitfolio's answer; not
+// saved, the page stays as it is kept, the error above it. The name is aline.team's unless the user writes another;
+// a featured repository's key work is picked from its commit messages until the user writes their own.
+async function portfolio(main) {
+  let p = await gitfolio("config", "portfolio");
+  const msg = el("p", ""), body = el("div", "form");
+  const set = (...args) => act(msg, async () => {
+    try {
+      p = await gitfolio("config", "portfolio", ...args);
+    } finally {
+      draw(); // not saved: the page as it is kept, no field showing what was refused
+    }
+  });
+  // A field saved when the user leaves it changed: one line, or a box of `rows` lines; at most `max` characters, as
+  // gitfolio takes them (limits), its page being of a fixed size. Left empty, it is cleared.
+  const field = (value, placeholder, save, { rows = 0, max = 0 } = {}) => {
+    const f = rows ? Object.assign(el("textarea", ""), { rows, placeholder, value: value ?? "" }) : input("text", placeholder, value ?? "");
+    if (max) f.maxLength = max;
+    f.onchange = () => save(f.value.trim());
+    return f;
+  };
+  const max = (k) => p.limits?.[k] ?? 0;
+  const on = (box) => (box.checked ? "on" : "off");
+  // A repository: featured, left out, or neither (in the short table); a featured one's line and key work under it.
+  const repoLine = (r) => {
+    const featured = Object.assign(checkbox(r.featured), { disabled: r.hidden, onchange: () => set("feature", r.path, on(featured)) });
+    const hidden = Object.assign(checkbox(r.hidden), { onchange: () => set("hide", r.path, on(hidden)) });
+    const works = (v) => set("works", r.path, ...v.split("\n").map((w) => w.trim()).filter(Boolean)); // none written: none shown
+    return el("div", "item",
+      el("div", "grow", el("strong", "", r.name), " ", el("span", "dim", `${t("{n} commits", { n: r.commits })} · ${home(r.path)}`)),
+      el("div", "item-actions", label(featured, t("Featured")), label(hidden, t("Leave out"))),
+      r.featured && !r.hidden ? el("div", "repo-settings",
+        el("label", "", el("span", "", t("About it")), field(r.description, t("One line about the project"), (v) => set("describe", r.path, v), { max: max("description") })),
+        el("label", "", el("span", "", t("Key work")), field(r.works.join("\n"), t("One per line"), works, { rows: max("worksLines") || 3 })),
+        r.worksAuto ? el("p", "dim", t("Picked from your commit messages: change them as you like."))
+          : el("div", "row", button(t("Pick again from commit messages"), () => set("works", r.path, "--auto")))) : "");
+  };
+  function draw() {
+    const showAI = Object.assign(checkbox(p.showAI), { onchange: () => set("show-ai", on(showAI)) });
+    body.replaceChildren(
+      el("h2", "", t("About you")),
+      el("label", "", el("span", "", t("Name")), field(p.name, t("Your name"), (v) => set("name", v || "--reset"), { max: max("name") }),
+        p.nameFromAlineTeam ? el("span", "dim", t("From aline.team")) : button(t("Use the name on aline.team"), () => set("name", "--reset"))),
+      el("label", "", el("span", "", t("Role")), field(p.headline, t("e.g. Backend developer"), (v) => set("headline", v), { max: max("headline") })),
+      el("label", "", el("span", "", t("Introduction")), field(p.intro, t("Two or three lines about what you build."), (v) => set("intro", v), { rows: 3, max: max("intro") })),
+      // A share link the user made on aline.team, for readers to check the portfolio there: aline.team's address only.
+      el("label", "", el("span", "", t("aline.team link")), field(p.shareUrl, "https://…", (v) => set("share-url", v))),
+      el("p", "dim note", t("A share link made on aline.team. It goes in the portfolio, for readers to check it there.")),
+      label(showAI, t("Show how much AI coding tools helped")),
+      el("h2", "", t("Repositories in it")),
+      el("p", "dim", t("Featured ones come first, each with a line about it and its key work; the rest go in a short table.")),
+      p.featuredAuto ? el("p", "dim", t("None chosen yet: the ones with the latest and most work are featured.")) : "",
+      el("div", "scroll tall", ...p.repositories.map(repoLine)));
+  }
+  draw();
+  main.replaceChildren(el("h1", "", t("Portfolio")), ...portfolioParts(),
+    el("p", "dim", t("What it shows is kept on this computer.")), msg, body);
 }
 
 // work --json: how much of the user's work an AI coding tool helped with, in all and by tool, then by repository.
@@ -683,8 +742,7 @@ function portfolioParts() {
     const r = JSON.parse(saved);
     out.replaceChildren(el("p", "", t("Saved as {path}", { path: r.path })), missing(r));
   });
-  return [el("h2", "", t("Portfolio")),
-    el("p", "dim", t("Your developer type, tech stack and repositories, in Markdown to make your own, or as a PDF.")),
+  return [el("p", "dim", t("Your developer type, tech stack and repositories, in Markdown to make your own, or as a PDF.")),
     el("div", "row", button(t("Preview"), preview), button(t("Save as Markdown…"), () => save(false)), button(t("Save as PDF…"), () => save(true))),
     out];
 }
@@ -939,7 +997,7 @@ async function setup(main) {
   await show();
 }
 
-const SECTIONS = { overview, general, account, sync, dependencies, privacy, ai: aiTools, history: gitHistory, profile, policy, about };
+const SECTIONS = { overview, general, account, sync, dependencies, privacy, ai: aiTools, history: gitHistory, profile, portfolio, policy, about };
 const LABELS = { policy: "Data policy", ai: "AI tools" }; // the menu's words where they are not the section's name
 const goTo = (section) => go(section); // where an error is solved (app.js)
 

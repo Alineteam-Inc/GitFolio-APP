@@ -48,6 +48,12 @@
       .ai-settings label { margin: 2px 0; align-items: center; }
       .ai-settings.off { opacity: 0.5; }
       main .ai-settings .row { margin: 0; } /* another name's field and Save, on the line */
+      /* Portfolio: the fields' names in one column, the fields as wide as the page; a featured repository's line and
+         key work under its name. */
+      .form label > span:first-child { flex: 0 0 8em; }
+      .form label > input[type="text"], .form label > textarea { flex: 1; min-width: 0; }
+      .form .note { margin: -6px 0 8px 8em; padding-left: 6px; }
+      .repo-settings { flex-basis: 100%; padding-left: 12px; }
       .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; padding: 6px 8px; }
       .facts span { overflow-wrap: anywhere; }
       main .actions .actions { margin: 0; } /* a step's own buttons, in the setup's foot */
