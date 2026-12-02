@@ -681,7 +681,7 @@ async function portfolio(main) {
       el("div", "item-actions", label(featured, t("Featured")), label(hidden, t("Leave out"))),
       r.featured && !r.hidden ? el("div", "repo-settings",
         el("label", "", el("span", "", t("About it")), field(r.description, t("One line about the project"), (v) => set("describe", r.path, v), { max: max("description") })),
-        el("label", "", el("span", "", t("Key work")), field(r.works.join("\n"), t("One per line"), works, { rows: max("worksLines") || 3 })),
+        el("label", "", el("span", "", t("Main work")), field(r.works.join("\n"), t("One per line"), works, { rows: max("worksLines") || 3 })),
         r.worksAuto ? el("p", "dim", t("Picked from your commit messages: change them as you like."))
           : el("div", "row", button(t("Pick again from commit messages"), () => set("works", r.path, "--auto")))) : "");
   };
@@ -699,7 +699,7 @@ async function portfolio(main) {
       el("p", "dim note", t("A share link made on aline.team. It goes in the portfolio, for readers to check it there.")),
       label(showAI, t("Show how much AI coding tools helped")),
       el("h2", "", t("Repositories in it")),
-      el("p", "dim", t("Featured ones come first, each with a line about it and its key work; the rest go in a short table.")),
+      el("p", "dim", t("Featured ones come first, each with a line about it and its main work; the rest go in a short table.")),
       p.featuredAuto ? el("p", "dim", t("None chosen yet: the ones with the latest and most work are featured.")) : "",
       el("div", "scroll tall", ...p.repositories.map(repoLine)));
   }
