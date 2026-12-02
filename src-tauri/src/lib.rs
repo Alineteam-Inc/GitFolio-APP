@@ -14,6 +14,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_positioner::{Position, WindowExt};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -357,7 +358,7 @@ async fn gitfolio(webview: Webview, args: Vec<String>) -> Result<String, String>
     let out = run_cli(&cli, &args.iter().map(String::as_str).collect::<Vec<_>>(), progress)?;
     // What there is to look at, as the windows read it (see ATTENTION).
     match args[0].as_str() {
-        "status" if args.len() == 1 => attend(&app, "overview", status_needs_look(&out)),
+        "status" if args.len() == 1 => note_status(&app, &out),
         "stats" => note_type(&app, &out, webview.label() == "manage"),
         _ => {}
     }
@@ -559,16 +560,79 @@ fn attention() -> Vec<&'static str> {
     ATTENTION.lock().unwrap().iter().copied().collect()
 }
 
-/// Whether gitfolio's status (status --json, of all) has something for Overview: repositories found and not
-/// collected, the last sync's failure, or commits waiting on an email the user can do something about (not "none":
-/// aline.team takes nothing by it, so there is nothing to do).
-fn status_needs_look(status: &str) -> bool {
-    let Ok(s) = serde_json::from_str::<serde_json::Value>(status) else {
-        return false;
+/// What gitfolio's status (status --json, of all) has for Overview, by kind, each as [key, what names it]: repositories
+/// found and not collected, the last sync's failure, and emails with commits waiting on them the user can do
+/// something about (not "none": aline.team takes nothing by it, so there is nothing to do). None for no status.
+type Notices = [(&'static str, Vec<(String, String)>); 3];
+fn status_notices(status: &str) -> Option<Notices> {
+    let s = serde_json::from_str::<serde_json::Value>(status).ok()?;
+    let list = |k: &str| s[k].as_array().cloned().unwrap_or_default();
+    let repositories = list("newRepositories").iter().filter_map(|r| Some((r["path"].as_str()?.into(), r["name"].as_str()?.into()))).collect();
+    let error = s["lastSyncError"].as_str().filter(|e| !e.is_empty()).map(|e| (e.to_string(), e.to_string()));
+    let mut emails: Vec<(String, String)> = list("waiting").iter().filter(|w| w["verifyBy"] != "none")
+        .filter_map(|w| w["email"].as_str()).map(|e| (e.into(), e.into())).collect();
+    emails.sort();
+    emails.dedup();
+    Some([("repositories", repositories), ("sync", error.into_iter().collect()), ("waiting", emails)])
+}
+
+/// gitfolio's status (of all) as read: Overview's dot (ATTENTION) while it has something, and a notification of
+/// what is new in it (notify_new).
+fn note_status(app: &AppHandle, status: &str) {
+    let Some(notices) = status_notices(status) else {
+        return;
     };
-    s["newRepositories"].as_array().is_some_and(|a| !a.is_empty())
-        || s["lastSyncError"].as_str().is_some_and(|e| !e.is_empty())
-        || s["waiting"].as_array().is_some_and(|w| w.iter().any(|w| w["verifyBy"] != "none"))
+    attend(app, "overview", notices.iter().any(|(_, now)| !now.is_empty()));
+    for (kind, now) in notices {
+        notify_new(app, kind, now);
+    }
+}
+
+/// What the user was told by a notification, by kind, kept in the app's config folder: each thing once, and again
+/// only after it was gone.
+const NOTIFIED: &str = "notified.json";
+
+/// Of the things of `kind` there are `now` ([key, what names it]), those not told yet; `now` kept as told.
+fn untold(dir: &Path, kind: &str, now: &[(String, String)]) -> Vec<String> {
+    let file = dir.join(NOTIFIED);
+    let mut told: serde_json::Map<String, serde_json::Value> = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let before = told.get(kind).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let new = now.iter().filter(|(key, _)| !before.iter().any(|b| b == key)).map(|(_, of)| of.clone()).collect();
+    let keys: Vec<serde_json::Value> = now.iter().map(|(key, _)| key.as_str().into()).collect();
+    if keys != before {
+        told.insert(kind.into(), keys.into());
+        let _ = fs::create_dir_all(dir).and_then(|_| fs::write(&file, serde_json::Value::Object(told).to_string()));
+    }
+    new
+}
+
+/// Tells the user by a notification of the system's what is new of `kind` (see untold), all of it in one.
+fn notify_new(app: &AppHandle, kind: &str, now: Vec<(String, String)>) {
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let new = untold(&dir, kind, &now);
+    if !new.is_empty() {
+        let _ = app.notification().builder().title("GitFolio").body(notice_words(&lang(), kind, &new.join(", "))).show();
+    }
+}
+
+/// A notification's words, in gitfolio's language: what is new of `kind`, `of` naming it.
+fn notice_words(lang: &str, kind: &str, of: &str) -> String {
+    match (kind, lang) {
+        ("repositories", "ko") => format!("새 저장소를 찾았습니다: {of}. GitFolio에서 추가하거나 무시할 수 있습니다."),
+        ("repositories", "ja") => format!("新しいリポジトリが見つかりました: {of}。GitFolioで追加するか無視できます。"),
+        ("repositories", _) => format!("New repositories found: {of}. Add or ignore them in GitFolio."),
+        ("sync", "ko") => format!("동기화에 실패했습니다: {of}"),
+        ("sync", "ja") => format!("同期に失敗しました: {of}"),
+        ("sync", _) => format!("A sync failed: {of}"),
+        ("waiting", "ko") => format!("{of}(으)로 한 커밋이 아직 보내지지 않았습니다. GitFolio에서 확인해 주세요."),
+        ("waiting", "ja") => format!("{of} のコミットはまだ送信されていません。GitFolioで確認してください。"),
+        ("waiting", _) => format!("Commits by {of} are not sent yet: see GitFolio."),
+        (_, "ko") => format!("개발자 타입이 {of}(으)로 바뀌었습니다."),
+        (_, "ja") => format!("開発者タイプが{of}になりました。"),
+        _ => format!("Your developer type is now {of}."),
+    }
 }
 
 /// The developer type last shown to the user, kept in the app's config folder; LAST_TYPE is the one gitfolio stats
@@ -586,8 +650,17 @@ fn note_type(app: &AppHandle, stats: &str, shown: bool) {
     };
     *LAST_TYPE.lock().unwrap() = Some(now.clone());
     match fs::read_to_string(dir.join(SEEN_TYPE)) {
-        Ok(seen) if seen != now && !shown => attend(app, "type", true),
-        Ok(seen) if seen == now => attend(app, "type", false),
+        Ok(seen) if seen != now && !shown => {
+            attend(app, "type", true);
+            // Told by a notification too, unless the tray window shows it now.
+            if !app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                notify_new(app, "type", vec![(now.clone(), now)]);
+            }
+        }
+        Ok(seen) if seen == now => {
+            attend(app, "type", false);
+            notify_new(app, "type", vec![]);
+        }
         _ => seen_type(app),
     }
 }
@@ -727,6 +800,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         // A Launch Agent on macOS: a file in ~/Library/LaunchAgents, nothing asked of the system's login items.
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -764,7 +838,9 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let status = cli().and_then(|(cli, _)| run_cli(&cli, &["status"], None));
-                attend(&handle, "overview", status.as_deref().is_ok_and(status_needs_look));
+                if let Ok(status) = &status {
+                    note_status(&handle, status);
+                }
                 if let Some(section) = startup_section(status) {
                     let _ = open_manage(&handle, section);
                 }
@@ -869,11 +945,30 @@ mod tests {
         assert_eq!(px(w - 6, 6), [0xff, 0x3b, 0x30, 0xff]); // top right
         assert!([px(w / 2, w / 2), px(0, 0), px(w - 1, w - 1), px(0, w - 1)].iter().all(|p| p == &[0, 0, 0, 0])); // the picture
 
-        assert!(status_needs_look(r#"{"newRepositories":[{"path":"/c/x"}],"waiting":[],"lastSyncError":""}"#));
-        assert!(status_needs_look(r#"{"newRepositories":[],"lastSyncError":"aline.team is out of reach"}"#));
-        assert!(status_needs_look(r#"{"waiting":[{"email":"me@acme.io","verifyBy":"code"}]}"#));
-        assert!(!status_needs_look(r#"{"newRepositories":[],"lastSyncError":"","waiting":[{"verifyBy":"none"}]}"#));
-        assert!(!status_needs_look(r#"{"setUp":false}"#) && !status_needs_look("not json"));
+        let of = |s: &str| status_notices(s).map(|n| n.map(|(kind, now)| (kind, now.into_iter().map(|(_, of)| of).collect::<Vec<_>>())));
+        let none = Some([("repositories", vec![]), ("sync", vec![]), ("waiting", vec![])]);
+        assert_eq!(of(r#"{"newRepositories":[],"lastSyncError":"","waiting":[{"email":"x@acme.io","verifyBy":"none"}]}"#), none);
+        assert_eq!(of(r#"{"setUp":false}"#), none);
+        assert_eq!(of("not json"), None); // no status: nothing said of it, nor told as gone
+        let s = r#"{"newRepositories":[{"path":"/c/app","name":"app"},{"path":"/c/web","name":"web"}],"lastSyncError":"aline.team is out of reach",
+            "waiting":[{"email":"me@acme.io","verifyBy":"code"},{"email":"me@acme.io","verifyBy":"code"},{"email":"gh@acme.io","verifyBy":"GITHUB"}]}"#;
+        assert_eq!(of(s), Some([("repositories", vec!["app".into(), "web".into()]), ("sync", vec!["aline.team is out of reach".into()]),
+            ("waiting", vec!["gh@acme.io".into(), "me@acme.io".into()])]));
+    }
+
+    #[test]
+    fn tells_each_thing_once() {
+        let dir = std::env::temp_dir().join(format!("gitfolio-told-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let things = |keys: &[&str]| keys.iter().map(|k| (k.to_string(), format!("{k}!"))).collect::<Vec<_>>();
+        assert_eq!(untold(&dir, "repositories", &things(&["/c/app", "/c/web"])), ["/c/app!", "/c/web!"]);
+        assert!(untold(&dir, "repositories", &things(&["/c/app", "/c/web"])).is_empty()); // told, also after a restart
+        assert_eq!(untold(&dir, "sync", &things(&["offline"])), ["offline!"]); // kinds apart
+        assert_eq!(untold(&dir, "repositories", &things(&["/c/web", "/c/lib"])), ["/c/lib!"]); // /c/app gone
+        assert_eq!(untold(&dir, "repositories", &things(&["/c/app"])), ["/c/app!"]); // back again: told again
+        assert!(untold(&dir, "sync", &things(&["offline"])).is_empty());
+        assert_eq!(notice_words("ko", "type", "BUILDER"), "개발자 타입이 BUILDER(으)로 바뀌었습니다.");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     // The setup opens by itself only for one not set up: never again for a user set up long ago whose status fails,
