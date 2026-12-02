@@ -163,6 +163,7 @@ const REMEDIES = {
   portfolioNoBrowser: ["A PDF needs Google Chrome or another Chromium browser on this computer: save it as Markdown instead."],
   portfolioPDFFailed: ["The PDF could not be printed. Try again, or save it as Markdown."],
   noGit: ["git is needed and was not found on this computer.", "Set up", "setup"],
+  shareUrlNotAlineTeam: ["Only a share link made on aline.team goes in the portfolio."],
   // From lib.rs: an old gitfolio installed on its own is in use; the app brings it up to date itself (updateCli).
   cliTooOld: ["The GitFolio CLI installed on this computer is too old for GitFolio.", "Update GitFolio CLI", "update-cli"],
   // Its update failed (Homebrew's, or the install script's download): gitfolio's words end with a command to type.
