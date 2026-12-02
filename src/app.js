@@ -268,8 +268,9 @@ function artPixels(title, scale) {
   return { rgba, width: n, height: n };
 }
 
-const SCORES = ["agility", "stability", "contribution", "adaptability", "consistency"];
-const title = (k) => k[0].toUpperCase() + k.slice(1); // "agility" → "Agility", the English of t
+// The five scores by their key in stats, named as aline.team's web names them (its radar): the English of t.
+const SCORES = { agility: "Dev Speed", stability: "Stability", contribution: "Contribution", adaptability: "Adaptability", consistency: "Consistency" };
+const title = (k) => k[0].toUpperCase() + k.slice(1); // "languages" → "Languages", the English of t
 // The main position (dominantPosition) in words, the English of t: aline.team sends its code alone. One it does
 // not name here shows as its code.
 const POSITIONS = { BACKEND: "Backend", FRONTEND: "Frontend", FULLSTACK: "Full stack", MOBILE: "Mobile", ML: "Machine learning",
@@ -285,11 +286,11 @@ function drawStats({ type: d, saved, fetchedAt }) {
     el("p", "", d.devTypeDescription ?? ""),
     el("p", "dim", d.devTypeHashTags ?? ""),
     el("h2", "", t("Scores, out of 100")),
-    ...SCORES.map((k) => {
+    ...Object.entries(SCORES).map(([k, name]) => {
       const v = d[k + "Stat"], ai = d[k + "StatAi"];
       const fill = el("div", "");
       fill.style.width = `${v ?? 0}%`;
-      return el("div", "score", el("span", "", t(title(k))), el("div", "bar", fill),
+      return el("div", "score", el("span", "", t(name)), el("div", "bar", fill),
         el("span", "num", String(v ?? "-")), el("span", "dim", ai == null ? "" : "AI"), el("span", "num dim", ai == null ? "" : String(ai)));
     }),
     el("p", "dim", saved ? t("Saved {date}", { date: fetchedAt.slice(0, 10) }) : ""),
