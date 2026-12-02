@@ -690,7 +690,8 @@ async function portfolio(main) {
     body.replaceChildren(
       el("h2", "", t("About you")),
       el("label", "", el("span", "", t("Name")), field(p.name, t("Your name"), (v) => set("name", v || "--reset"), { max: max("name") }),
-        p.nameFromAlineTeam ? el("span", "dim", t("From aline.team")) : button(t("Use the name on aline.team"), () => set("name", "--reset"))),
+        // none at all (no developer type from aline.team yet, none written): neither said nor offered
+        !p.name ? "" : p.nameFromAlineTeam ? el("span", "dim", t("From aline.team")) : button(t("Use the name on aline.team"), () => set("name", "--reset"))),
       el("label", "", el("span", "", t("Role")), field(p.headline, t("e.g. Backend developer"), (v) => set("headline", v), { max: max("headline") })),
       el("label", "", el("span", "", t("Introduction")), field(p.intro, t("Two or three lines about what you build."), (v) => set("intro", v), { rows: 3, max: max("intro") })),
       // A share link the user made on aline.team, for readers to check the portfolio there: aline.team's address only.
