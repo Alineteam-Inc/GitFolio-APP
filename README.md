@@ -86,7 +86,7 @@ in the menu bar (macOS) or the system tray (Windows, Linux) and starts with your
 can turn off in its settings.
 
 What is collected, and what never is, is the same as for the command line: see
-[GitFolio's README](https://github.com/Alineteam-Inc/GitFolio-CLI#nothing-is-collected-without-your-permission).
+[GitFolio's README](https://github.com/Alineteam-Inc/GitFolio-CLI#what-leaves-your-computer).
 If you installed the GitFolio CLI on your own (Homebrew, the install script), the setup first updates it
 to the newest release and the app uses it, so the computer has one version; otherwise it uses its own.
 
@@ -198,7 +198,7 @@ GitFolio를 실행합니다. 처음에는 설정이 저절로 열립니다. 데�
 트레이(Windows, Linux)에 있고 컴퓨터와 함께 시작합니다. 이는 설정에서 끌 수 있습니다.
 
 수집하는 것과 절대 수집하지 않는 것은 명령줄과 같습니다.
-[GitFolio README](https://github.com/Alineteam-Inc/GitFolio-CLI#nothing-is-collected-without-your-permission)를
+[GitFolio README](https://github.com/Alineteam-Inc/GitFolio-CLI#컴퓨터-밖으로-나가는-것)를
 보세요. GitFolio CLI를 따로 설치했다면(Homebrew, 설치 스크립트) 설정이 먼저 그것을 최신 버전으로 올리고 앱이
 그것을 씁니다. 한 컴퓨터에 버전이 하나만 있게 하려는 것입니다. 따로 설치한 것이 없으면 앱에 들어 있는 것을 씁니다.
 
